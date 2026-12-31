@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=Instrument+Sans:wght@400;500;600&family=Martian+Mono:wght@400;600&display=swap">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="vendor/jszip.min.js"></script>
 <style>
 :root {
   color-scheme: light;
@@ -134,7 +134,7 @@ button:hover { border-color: var(--bar); }
     <div class="intro">
       <span class="eyebrow">Anti-brainrot · private by design</span>
       <h1>Get the receipt for your scrolling.</h1>
-      <p class="lede">Load your TikTok data export. This page counts every video in your watch history and adds up the time it cost you. The file is read inside this browser tab and never uploaded anywhere.</p>
+      <p class="lede">Load your TikTok data export. This page counts every video in your watch history and estimates your scrolling time from the gaps between videos. The file is read inside this browser tab and never uploaded anywhere.</p>
 
       <label class="drop" id="drop" for="file">
         <input type="file" id="file" accept=".zip,.json,.txt">
@@ -207,9 +207,17 @@ button:hover { border-color: var(--bar); }
   const fmtDate = d => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   const hourLabel = h => (h % 12 || 12) + (h < 12 ? ' AM' : ' PM');
   const dayKey = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-  const hm = h => { const m = Math.round(h * 60); return Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm'; };
-  const DATE_RE = /(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)/;
-  const parseUtc = s => { const m = DATE_RE.exec(s); return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : NaN; };
+  const hm = h => { if (h > 0 && h < 1 / 60) return Math.max(1, Math.round(h * 3600)) + "s"; const m = Math.round(h * 60); return Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm'; };
+  function parseUtc(value) {
+    const match = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)?$/i.exec(String(value).trim());
+    if (!match) return NaN;
+    const [, date, time, fraction = '', zone = 'Z'] = match;
+    const stamp = Date.parse(date + 'T' + time + fraction + zone);
+    // Reject impossible dates that Date.parse silently rolls into the next month.
+    if (!Number.isFinite(stamp) || new Date(date).toISOString().slice(0, 10) !== date ||
+        time.startsWith('24:') || stamp < Date.UTC(2016, 0, 1) || stamp > Date.now() + 86400000) return NaN;
+    return stamp;
+  }
 
   // ---------- analysis ----------
   function analyze(times, extras) {
@@ -288,7 +296,7 @@ button:hover { border-color: var(--bar); }
       ${ex.favs != null ? row('Saved to favourites', nf(ex.favs)) : ''}
       ${ex.likes != null ? row('Liked', nf(ex.likes)) : ''}
       <hr class="r-rule">
-      <div class="r-total"><span>TOTAL TIME</span><span class="v">${nf(s.totalH)} h</span></div>
+      <div class="r-total"><span>EST. TIME</span><span class="v">${hm(s.totalH)}</span></div>
       <div class="r-sub">= ${(s.totalH / 16).toFixed(1)} waking days · ${nf(s.perYear)} h a year at this rate</div>
       <hr class="r-rule">
       <div>That time could have paid for:</div>
@@ -389,7 +397,7 @@ button:hover { border-color: var(--bar); }
     const text = [
       'SCROLL RECEIPT', `${fmtDate(s.first)} – ${fmtDate(s.last)}`,
       `Videos watched: ${nf(s.count)}`, `Average per day: ${hm(s.perDay)}`, `Peak hour: ${hourLabel(s.peak)}`,
-      `TOTAL: ${nf(s.totalH)} hours (${nf(s.perYear)} h a year at this rate)`, 'No refunds. Time is non-returnable.',
+      `ESTIMATED TIME: ${hm(s.totalH)} (${nf(s.perYear)} h a year at this rate)`, 'No refunds. Time is non-returnable.',
     ].join('\n');
     const done = () => { btn.textContent = 'Copied'; setTimeout(() => (btn.textContent = 'Copy receipt as text'), 1600); };
     try {
@@ -446,11 +454,15 @@ button:hover { border-color: var(--bar); }
     for (const r of list) { const t = parseUtc(r && (r.Date || r.date) || ''); if (!isNaN(t)) times.push(t); }
     const favs = firstArray(findKey(d, /^favorite videos$/i, 0));
     const likes = firstArray(findKey(d, /^like list$/i, 0));
+    if (!times.length) return null;
     return { times, extras: { favs: favs ? favs.length : null, likes: likes ? likes.length : null } };
   }
   function fromTxt(text) {
-    const times = [], re = /Date:\s*(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)/g;
-    let m; while ((m = re.exec(text))) times.push(parseUtc(m[1]));
+    const times = [], re = /^\s*Date:\s*([^\r\n]+)/gim;
+    let m; while ((m = re.exec(text))) {
+      const stamp = parseUtc(m[1]);
+      if (Number.isFinite(stamp)) times.push(stamp);
+    }
     return times.length ? { times, extras: {} } : null;
   }
 
@@ -466,15 +478,21 @@ button:hover { border-color: var(--bar); }
         const entries = Object.values(zip.files).filter(f => !f.dir);
         for (const f of entries.filter(f => /\.json$/i.test(f.name))) {
           setStatus(`Reading ${f.name}…`);
-          res = fromJson(JSON.parse(await f.async('string')));
+          const text = await f.async('string');
+          try {
+            res = fromJson(JSON.parse(text.trimStart()));
+          } catch (error) {
+            if (error instanceof SyntaxError) continue;
+            throw error;
+          }
           if (res) break;
         }
-        if (!res) for (const f of entries.filter(f => /(watch|browsing) history.*\.txt$/i.test(f.name))) {
+        if (!res) for (const f of entries.filter(f => /(watch|browsing)[ _-]history.*\.txt$/i.test(f.name))) {
           res = fromTxt(await f.async('string')); if (res) break;
         }
       } else {
         const text = await file.text();
-        res = /^\s*[{[]/.test(text) ? fromJson(JSON.parse(text)) : fromTxt(text);
+        res = /^\s*[{[]/.test(text) ? fromJson(JSON.parse(text.trimStart())) : fromTxt(text);
       }
       if (!res || !res.times.length) throw new Error("No watch history found in that file. Request the export again with “All data” selected, and pick JSON as the format.");
       setStatus(`Adding up ${nf(res.times.length)} videos…`);
@@ -486,7 +504,7 @@ button:hover { border-color: var(--bar); }
     }
   }
 
-  $('file').addEventListener('change', e => handleFile(e.target.files[0]));
+  $('file').addEventListener('change', e => { handleFile(e.target.files[0]); e.target.value = ''; });
   const drop = $('drop');
   ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));

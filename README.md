@@ -12,8 +12,8 @@ zero-video days, and what that time could have paid for instead.
 
 Your export is read inside your browser tab and never leaves it. There is no server,
 no account, no analytics, and no tracking. The page only fetches its fonts from
-Google Fonts and [JSZip](https://stuk.github.io/jszip/) (to open the .zip) from cdnjs;
-your file is never sent anywhere.
+Google Fonts and uses a local copy of JSZip 3.10.1 to open archives.
+Your file is never sent anywhere.
 
 ## Getting your data
 
@@ -24,10 +24,11 @@ your file is never sent anywhere.
 
 ## How time is estimated
 
-The export has a timestamp for each video, not a watch duration. A gap of under
+The export has a timestamp for each video, not a watch duration. A gap of up to
 5 minutes before the next video counts as watching; a longer gap counts as 15 seconds.
 TikTok stores times in UTC; the page converts them to your local time zone.
 
 ## Development
 
-It's one static file, `index.html`. Open it in a browser — no build step.
+Keep the vendor directory beside index.html. No build step is required.
+With Playwright and Chromium installed, run `node tests/import.cjs`. Set CHROME_PATH to use a system browser.
